@@ -148,6 +148,28 @@ function game() {
   app.innerHTML = `${D ? '<div class="demo">Режим проверки · результаты не учитываются <button id="prev">←</button> <button id="next">→</button> <button id="regen">Новый вариант</button> <button id="expire">Истечение времени</button> <a href="demo.html">Все уровни</a></div>' : ""}<div class="hud paper"><h2>${L}. ${titles[L - 1]}</h2><b id="timer"></b><b id="score"></b><b id="count"></b><button id="pause" class="secondary">Пауза</button></div><div class="layout"><aside class="paper"><h3>Карточка заказа</h3><p id="task"></p><hr><h3>Как играть</h3><p>${["Дважды щёлкни по каждой подходящей матрёшке. Имя и размер видны на бирочке.", "Поставь фигурки точно в подписанные ячейки. Открывай любую кнопкой. Вкладывай любую подходящую закрытую фигурку в открытую большую. Пропуск размера допустим, но для готового заказа нужны все размеры подряд. Если внутри уже есть фигурка, используй кнопку «Достать», чтобы перестроить комплект. За неверную ячейку или вложение — штраф. Закрой полный комплект для завершения.", "ЛКМ — увеличить, ПКМ — уменьшить. Стрелки ← → выбирают фигурку, ↑ ↓ меняют размер. Перетащи фигурки на полку от меньшей к большей. Enter — проверить."][L - 1]}</p><p>Заказ: +${award} · ошибка: −${pen}</p><p>Для успеха: 4 заказа и ${minimum} баллов.</p><div class="mentor">${doll({ grandma: true, c: 0 })}<div class="notice" id="notice">Матрёна: За работу!</div></div><div class="progress"><i id="progress"></i></div></aside><section><div class="field" id="field"></div><div class="shelf" id="shelf">Полочка выполненных заказов</div></section></div><div class="footer"><button class="secondary" id="finish">Завершить уровень</button><button class="secondary" id="retry">Начать уровень заново</button></div>`;
   let field = $("#field");
   field.dataset.level = L;
+  function fitField() {
+    if (innerWidth <= 760) return;
+    const footer = $(".footer");
+    const shelf = $("#shelf");
+    const available =
+      innerHeight -
+      field.getBoundingClientRect().top -
+      shelf.offsetHeight -
+      footer.offsetHeight -
+      25;
+    field.style.setProperty("--play-height", Math.max(300, available) + "px");
+    $(".layout").style.setProperty(
+      "--play-height",
+      Math.max(300, available) + "px",
+    );
+  }
+  window.addEventListener("resize", () => {
+    if (!ended && !drag) {
+      fitField();
+      render();
+    }
+  });
   function hud() {
     $("#timer").textContent =
       "◷ " + Math.floor(time / 60) + ":" + String(time % 60).padStart(2, "0");
@@ -321,7 +343,19 @@ function game() {
   function renderAssembly() {
     field.innerHTML = "";
     const W = field.clientWidth;
-    const unit = Math.min(9, (W - 44) / 5 / 8);
+    const H = field.clientHeight;
+    const compact = innerWidth > 760;
+    const unit = Math.min(
+      9,
+      (W - 44) / 5 / 8,
+      compact
+        ? Math.max(
+            3,
+            Math.min((H * 0.63 - 100) / 17.67, (H * 0.37 - 35) / 13.34),
+          )
+        : 9,
+      compact ? (W - 50) / items.length / 8 : 9,
+    );
     const width = (d) => unit * (3 + d.s);
     const attach = (el, d) => {
       el.onpointerdown = (e) => {
@@ -376,6 +410,8 @@ function game() {
     };
     const pool = document.createElement("div");
     pool.className = "assembly-pool";
+    if (compact)
+      pool.style.gridTemplateColumns = `repeat(${items.length}, minmax(0, 1fr))`;
     items
       .filter((d) => !d.inZone && !d.hidden)
       .forEach((d) => pool.append(draw(d, false)));
@@ -439,9 +475,17 @@ function game() {
   function sizeWidth(d) {
     const cell =
       (field.clientWidth * 0.94 - (slots.length - 1) * 8) / slots.length - 14;
-    return (43 + d.s * 12) * Math.min(1, Math.max(1, cell) / 103);
+    const heightLimit =
+      innerWidth > 760
+        ? (field.clientHeight * 0.48 - 43) / ((103 * 200) / 120)
+        : 1;
+    return (
+      (43 + d.s * 12) *
+      Math.min(1, Math.max(1, cell) / 103, Math.max(0.25, heightLimit))
+    );
   }
   function render() {
+    fitField();
     if (L === 2) {
       renderAssembly();
       return;
@@ -468,7 +512,12 @@ function game() {
       el.style.height = h + "px";
       let cols = Math.min(L === 1 ? 6 : 5, active.length);
       let rows = Math.ceil(active.length / cols),
-        usable = L === 1 ? H : L === 2 ? H - 230 : H - 235,
+        usable =
+          L === 1
+            ? H
+            : L === 2
+              ? H - 230
+              : H - (innerWidth > 760 ? H * 0.48 + 15 : 235),
         cw = W / cols,
         ch = usable / rows;
       if (L !== 1) {
@@ -699,8 +748,17 @@ function game() {
     }
   };
   function check() {
-    if (slots.every((d, i) => d && d.s === d.target && d.s === i + 1)) done();
-    else bad();
+    if (paused || ended) return;
+    if (slots.every((d, i) => d && d.s === d.target && d.s === i + 1)) {
+      const order = document.createElement("div");
+      order.className = "shelf-order";
+      order.setAttribute("aria-label", "Выполненный заказ " + (q + 1));
+      order.innerHTML = slots
+        .map((d) => `<span style="--doll-size:${d.s}">${doll(d)}</span>`)
+        .join("");
+      $("#shelf").append(order);
+      done();
+    } else bad();
   }
   document.addEventListener("keydown", (e) => {
     if (paused || ended || (e.repeat && ["Space", "Enter"].includes(e.code)))
